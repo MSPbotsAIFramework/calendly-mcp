@@ -93,12 +93,14 @@ Missing the header returns `401` with a structured error naming it; no call is m
 
 ## Tools
 
-9 tools, scheduling-only (see "Non-goals" in the ticket's tech design for what was deliberately
+11 tools, scheduling-only (see "Non-goals" in the ticket's tech design for what was deliberately
 left out -- contacts, routing forms, webhooks, team management, and the activity log).
 
 | Tool | What it does | Read/write |
 |---|---|---|
 | `calendly_get_current_user` | Get the connected account's identity and URIs. | read |
+| `calendly_get_event_type` | Verify [the event type](https://developer.calendly.com/api-docs/calendly-api/event-types/get-event-type) name and active state within the current user’s first 20 results. | read |
+| `calendly_get_event_invitee_status` | Verify [invitee status](https://developer.calendly.com/api-docs/calendly-api/scheduled-events/get-event-invitee) within one event’s first 20 invitees. | read |
 | `calendly_list_event_types` | List the account's meeting types. | read |
 | `calendly_get_event_type_available_times` | List open booking slots for one meeting type (≤31-day window). | read |
 | `calendly_list_scheduled_events` | List the account's scheduled meetings, newest first. | read |

@@ -71,6 +71,8 @@ async def test_tools_list_snapshot() -> None:
     tool_list = await mcp.list_tools()
     names = {t.name for t in tool_list}
     assert names == {
+        "calendly_get_event_type",
+        "calendly_get_event_invitee_status",
         "calendly_get_current_user",
         "calendly_list_event_types",
         "calendly_get_event_type_available_times",

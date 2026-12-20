@@ -43,6 +43,8 @@ def build_mcp() -> FastMCP:
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
     tools.register(mcp)
+    from . import checks
+    checks.register(mcp)
     return mcp
 
 
