@@ -329,7 +329,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(
         description="Cancel one of the account's scheduled events. Irreversible.\n"
         "Only accepts a single explicit event UUID, never a filter or a batch.",
-        annotations=ToolAnnotations(destructiveHint=True, idempotentHint=True),
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True),
         structured_output=False,
     )
     @_guarded
