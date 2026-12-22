@@ -1608,7 +1608,7 @@ OPS = [{'name': 'calendly_activity_log_list_activity_log_entries',
  {'name': 'calendly_scheduled_events_list_scheduled_events',
   'method': 'GET',
   'path': '/scheduled_events',
-  'cls': 'read',
+  'cls': 'restricted_read',
   'summary': 'List Events. Returns a list of Events. * Pass `organization` parameter to return events for that organization (requires '
              'admin/owner privilege) * Pass `user` parameter to return events for a specific User * Pass `group` parameter to return '
              'events for a specific Group (requires organization admin/owner or group admin privilege) **NOTES:** * If you are the '
@@ -1711,7 +1711,7 @@ OPS = [{'name': 'calendly_activity_log_list_activity_log_entries',
  {'name': 'calendly_scheduled_events_get_scheduled_event',
   'method': 'GET',
   'path': '/scheduled_events/{uuid}',
-  'cls': 'read',
+  'cls': 'restricted_read',
   'summary': 'Get Event. Returns information about a specified Event. <Info title="Required scopes"> > `scheduled_events:read` </Info>',
   'params': [{'py': 'uuid',
               'wire': 'uuid',

@@ -9,8 +9,19 @@ import httpx
 import pytest
 
 from calendly_mcp import client as client_module
+from calendly_mcp.generated_tools import generated
+from calendly_mcp.generated_tools.generated_ops import OPS
 from calendly_mcp.middleware import _credential
 from calendly_mcp.server import build_mcp
+
+ALL_CLASSES = ("read", "restricted_read", "write", "high_risk")
+
+
+@pytest.fixture
+def all_served(monkeypatch):
+    """Serve every class, so the write/confirm/retry paths of the registrar are still exercised."""
+    real = generated.register
+    monkeypatch.setattr(generated, "register", lambda *a, **kw: real(*a, **kw, served=ALL_CLASSES))
 
 
 
@@ -43,7 +54,16 @@ async def _call(mcp, name, args):
 
 
 @pytest.mark.asyncio
-async def test_default_registers_no_generated_tool_and_grant_registers_all():
+async def test_default_registers_no_generated_tool_and_grant_registers_only_reads():
+    base = {t.name for t in await build_mcp().list_tools()}
+    granted = await build_mcp(check_grant=lambda n: True).list_tools()
+    gen = [t for t in granted if t.name not in base]
+    assert {t.name for t in gen} == {o["name"] for o in OPS if o["cls"] == "read"} and gen  # SERVED = ("read",)
+    assert all(t.meta["requiresExplicitGrant"] is True for t in gen)
+
+
+@pytest.mark.asyncio
+async def test_all_classes_served_when_asked(all_served):
     base = {t.name for t in await build_mcp().list_tools()}
     granted = await build_mcp(check_grant=lambda n: True).list_tools()
     gen = [t for t in granted if t.name not in base]
@@ -61,7 +81,7 @@ async def test_denied_grant_does_not_call_vendor(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_array_params_comma_separated_and_bearer(monkeypatch):
+async def test_array_params_comma_separated_and_bearer(monkeypatch, all_served):
     seen = {}
 
     def handler(request):
@@ -77,7 +97,7 @@ async def test_array_params_comma_separated_and_bearer(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_write_needs_confirm_and_is_not_replayed_after_5xx(monkeypatch):
+async def test_write_needs_confirm_and_is_not_replayed_after_5xx(monkeypatch, all_served):
     calls = []
 
     def handler(request):
@@ -95,7 +115,7 @@ async def test_write_needs_confirm_and_is_not_replayed_after_5xx(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_write_retried_on_429_and_read_retried_on_5xx(monkeypatch):
+async def test_write_retried_on_429_and_read_retried_on_5xx(monkeypatch, all_served):
     seq = {"w": [429, 200], "r": [502, 200]}
 
     def handler(request):
