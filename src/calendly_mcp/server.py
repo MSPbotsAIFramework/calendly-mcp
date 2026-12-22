@@ -16,7 +16,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
 from . import tools
-from .middleware import CredentialMiddleware
+from .middleware import CredentialMiddleware, get_credential
 from .settings import settings
 
 INSTRUCTIONS = (
@@ -33,7 +33,7 @@ INSTRUCTIONS = (
 )
 
 
-def build_mcp() -> FastMCP:
+def build_mcp(check_grant=None) -> FastMCP:
     mcp = FastMCP(
         "calendly-mcp",
         instructions=INSTRUCTIONS,
@@ -45,6 +45,15 @@ def build_mcp() -> FastMCP:
     tools.register(mcp)
     from . import checks
     checks.register(mcp)
+    # Spec-generated tools: each needs an explicit grant (_meta.requiresExplicitGrant) and none is registered
+    # unless the platform supplies check_grant.
+    from .client import GeneratedClient
+    from .generated_tools import generated
+
+    def _generated_client():
+        return GeneratedClient() if get_credential() else None
+
+    generated.register(mcp, _generated_client, check_grant=check_grant)
     return mcp
 
 
@@ -52,7 +61,7 @@ async def _health(_request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
 
-def build_app(mcp: FastMCP | None = None) -> Starlette:
+def build_app(mcp: FastMCP | None = None, check_grant=None) -> Starlette:
     """Build the outer Starlette app: /health + /mcp, one shared lifespan.
 
     ``Mount()`` alone would not run the mounted app's lifespan (the MCP
@@ -60,7 +69,7 @@ def build_app(mcp: FastMCP | None = None) -> Starlette:
     "Task group is not initialized") -- the inner app's lifespan is passed
     through to the outer app explicitly.
     """
-    mcp = mcp or build_mcp()
+    mcp = mcp or build_mcp(check_grant)
     mcp_app = mcp.streamable_http_app()
 
     return Starlette(
