@@ -112,3 +112,82 @@ def _retry_after_seconds(response: httpx.Response | None) -> float | None:
         return max(0.0, float(value))
     except ValueError:
         return None
+
+
+class CalendlyHTTPError(Exception):
+    """Non-2xx answer from Calendly, as seen by the spec-generated tools (they map ``status_code`` to the error envelope)."""
+
+    def __init__(self, status_code: int, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class GeneratedClient:
+    """Adapter for spec-generated tools (tools_generated/generated.py).
+
+    Returns only the response body. Reads are retried on 429/5xx like the hand-written client; writes are
+    never replayed after a 5xx or a network error (the change may already be applied) and are not retried at all
+    on 429. One short-lived HTTP client per call, credential taken from the request context only.
+    """
+
+    def __init__(self, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
+        token = get_credential()
+        if not token:
+            raise CalendlyHTTPError(401, "No Calendly credential in the current request context")
+        self._token = token
+        self._transport = transport
+
+    async def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json_body: Any = None,
+        headers: dict[str, str] | None = None,
+        **_unused: Any,
+    ) -> Any:
+        if _unused or not path.startswith("/"):
+            raise CalendlyHTTPError(400, "Unsupported request shape")
+        is_read = method.upper() == "GET"
+        retryable = _RETRYABLE_STATUSES if is_read else frozenset()  # a write is sent once
+        start = time.monotonic()
+        async with httpx.AsyncClient(
+            base_url=settings.calendly_base_url,
+            headers={**(headers or {}), "Authorization": f"Bearer {self._token}"},
+            timeout=httpx.Timeout(connect=5.0, read=30.0, write=30.0, pool=30.0),
+            transport=self._transport,
+            follow_redirects=False,
+        ) as http:
+            for attempt in range(1, _MAX_ATTEMPTS + 1):
+                try:
+                    response = await http.request(method, path, params=params, json=json_body)
+                except httpx.TimeoutException as exc:
+                    raise CalendlyHTTPError(504, f"Timed out calling Calendly: {exc}") from exc
+                if 300 <= response.status_code < 400:  # never followed: the outcome of a redirected request is unknown
+                    raise CalendlyHTTPError(response.status_code, f"Calendly answered with a redirect (HTTP {response.status_code}), which is not followed.")
+                if response.status_code < 400:
+                    if response.status_code == 204:
+                        return None
+                    if not response.content:
+                        if not is_read:
+                            raise CalendlyHTTPError(502, "Calendly answered a change request without any content.")
+                        return None
+                    try:
+                        return response.json()
+                    except ValueError:
+                        if not is_read:
+                            raise CalendlyHTTPError(502, "Calendly answered a change request with an unreadable body.")
+                        return {"text": response.text[:2000]}
+                if response.status_code in retryable and attempt < _MAX_ATTEMPTS:
+                    delay = _retry_after_seconds(response)
+                    if delay is None:
+                        delay = min(2.0**attempt, _MAX_BACKOFF_SECONDS)
+                    if time.monotonic() - start + delay < _TOTAL_BUDGET_SECONDS:
+                        await asyncio.sleep(delay)
+                        continue
+                err = from_calendly_response(response.status_code, _safe_json(response))
+                if response.status_code == 429:
+                    err.message = f"Calendly rate limit reached: {err.message}"
+                raise CalendlyHTTPError(response.status_code, err.message)
+        raise CalendlyHTTPError(500, "Calendly request failed")  # pragma: no cover
