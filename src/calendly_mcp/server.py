@@ -48,12 +48,12 @@ def build_mcp(check_grant=None) -> FastMCP:
     # Spec-generated tools: each needs an explicit grant (_meta.requiresExplicitGrant) and none is registered
     # unless the platform supplies check_grant.
     from .client import GeneratedClient
-    from .generated_tools import generated
+    from .generated_tools import generated, generated_page
 
     def _generated_client():
         return GeneratedClient() if get_credential() else None
 
-    generated.register(mcp, _generated_client, check_grant=check_grant)
+    generated.register(mcp, _generated_client, check_grant=check_grant, guard=generated_page.guard, shape=generated_page.shape)
     return mcp
 
 

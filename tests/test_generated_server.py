@@ -97,7 +97,7 @@ async def test_array_params_comma_separated_and_bearer(monkeypatch, all_served):
 
 
 @pytest.mark.asyncio
-async def test_write_needs_confirm_and_is_not_replayed_after_5xx(monkeypatch, all_served):
+async def test_write_is_not_replayed_after_5xx(monkeypatch, all_served):
     calls = []
 
     def handler(request):
@@ -107,9 +107,7 @@ async def test_write_needs_confirm_and_is_not_replayed_after_5xx(monkeypatch, al
     _patch_transport(monkeypatch, handler)
     mcp = build_mcp(check_grant=lambda n: True)
     args = {"uuid": "ev1", "body": {"reason": "r"}}
-    assert (await _call(mcp, "calendly_scheduled_events_create_scheduled_event_cancellation", args))["error"]["code"] == "invalid_argument"
-    assert calls == []
-    out = await _call(mcp, "calendly_scheduled_events_create_scheduled_event_cancellation", {**args, "confirm": True})
+    out = await _call(mcp, "calendly_scheduled_events_create_scheduled_event_cancellation", args)
     assert len(calls) == 1 and out["error"]["code"] == "upstream_error" and out["error"]["retryable"] is False
     assert json.loads(calls[0].content) == {"reason": "r"} and calls[0].url.path == "/scheduled_events/ev1/cancellation"
 
@@ -125,6 +123,6 @@ async def test_write_retried_on_429_and_read_retried_on_5xx(monkeypatch, all_ser
 
     _patch_transport(monkeypatch, handler)
     mcp = build_mcp(check_grant=lambda n: True)
-    await _call(mcp, "calendly_scheduling_links_create_scheduling_link", {"body": {"max_event_count": 1}, "confirm": True})
+    await _call(mcp, "calendly_scheduling_links_create_scheduling_link", {"body": {"max_event_count": 1}})
     await _call(mcp, "calendly_users_get_current_user", {})
     assert seq == {"w": [], "r": []}

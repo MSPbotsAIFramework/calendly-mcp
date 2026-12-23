@@ -157,14 +157,21 @@ class GeneratedClient:
             headers={**(headers or {}), "Authorization": f"Bearer {self._token}"},
             timeout=httpx.Timeout(connect=5.0, read=30.0, write=30.0, pool=30.0),
             transport=self._transport,
+            follow_redirects=False,
         ) as http:
             for attempt in range(1, _MAX_ATTEMPTS + 1):
                 try:
                     response = await http.request(method, path, params=params, json=json_body)
                 except httpx.TimeoutException as exc:
                     raise CalendlyHTTPError(504, f"Timed out calling Calendly: {exc}") from exc
+                if 300 <= response.status_code < 400:  # never followed: the outcome of a redirected request is unknown
+                    raise CalendlyHTTPError(response.status_code, f"Calendly answered with a redirect (HTTP {response.status_code}), which is not followed.")
                 if response.status_code < 400:
-                    if response.status_code == 204 or not response.content:
+                    if response.status_code == 204:
+                        return None
+                    if not response.content:
+                        if not is_read:
+                            raise CalendlyHTTPError(502, "Calendly answered a change request without any content.")
                         return None
                     try:
                         return response.json()
@@ -178,5 +185,7 @@ class GeneratedClient:
                         await asyncio.sleep(delay)
                         continue
                 err = from_calendly_response(response.status_code, _safe_json(response))
+                if response.status_code == 429:
+                    err.message = f"Calendly rate limit reached: {err.message}"
                 raise CalendlyHTTPError(response.status_code, err.message)
         raise CalendlyHTTPError(500, "Calendly request failed")  # pragma: no cover

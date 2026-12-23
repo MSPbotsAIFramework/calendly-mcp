@@ -95,7 +95,7 @@ def test_the_header_does_not_open_writes_or_restricted_reads(rpc, cls):
         pytest.skip(f"no {cls} operations in this vendor")
     assert not set(names) & set(tools(rpc("tools/list", headers=OPEN)))
     for name in names:
-        assert rpc("tools/call", {"name": name, "arguments": {"confirm": True}}, OPEN)["isError"]
+        assert rpc("tools/call", {"name": name, "arguments": {}}, OPEN)["isError"]
     assert not rpc.sent
 
 

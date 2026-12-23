@@ -2229,3 +2229,62 @@ OPS = [{'name': 'calendly_activity_log_list_activity_log_entries',
               'desc': ''}],
   'body': None,
   'oid': 'webhooks_get-webhook-subscription'}]
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Curation (hand-written; re-apply after regenerating the table above).
+# Plain reads are registered; restricted_read (guest personal data, notes, recaps, webhook secrets, activity log)
+# and every write or delete stay out of SERVED. No Calendly spec is on file, so the table is the source of truth.
+# ---------------------------------------------------------------------------------------------------------
+import re as _re
+
+_SEP = r"[_\s-]?"
+# Keys never returned, at any depth (matched against the lower-case key). Cost centres and currency or tax rates stay.
+DROP_PATTERN = (
+    r"cost(?!" + _SEP + r"cent(er|re))|price|pricing|margin|revenue|budget"
+    r"|(hourly|bill|billing|labor|labour|unit|contract)" + _SEP + r"rates?"
+    r"|custom" + _SEP + r"(field|question|attribute|propert)"
+    r"|url$|href|(^|[_\s-])links?($|[_\s-])|external" + _SEP + r"link|published" + _SEP + r"id|report" + _SEP + r"access"
+    r"|request" + _SEP + r"body|automation" + _SEP + r"params|uri" + _SEP + r"params|(^|[_\s-])(command|script|trace|logs?)($|[_\s-])"
+    r"|connection" + _SEP + r"string"
+    r"|(access|auth|refresh|api|secret|signing|bearer|private)" + _SEP + r"(token|key)|secret|passw"
+    r"|(^|[_\s-])(notes?|comments?)($|[_\s-])|internal" + _SEP + r"note"
+    r"|email|phone|mobile|user" + _SEP + r"name|(^|[_\s-])login"
+)
+UNTESTED = True  # no live Calendly account has called any of these yet
+
+_DROP = _re.compile(DROP_PATTERN, _re.IGNORECASE)
+_NO_PAGING = ("event_types_list_event_type_available_times", "availability_list_user_busy_times", "availability_list_user_holidays")
+_UUID_DESC = {"uuid": "Unique identifier (the last segment of the record's URI)", "org_uuid": "Organization unique identifier",
+              "webhook_uuid": "Webhook subscription unique identifier", "key": "Holiday key"}
+_PARAM_DESC = {"count": "Rows per page, 1 to 50 (default 20). More rows: repeat with page_token from the answer.",
+               "page_token": "Opaque cursor for the next page; copy next_page_token from the previous answer.",
+               "limit": "Local page size, 1 to 50 (default 50); continue with offset.",
+               "offset": "Local rows to skip (default 0)."}
+
+
+def _clean(text: str) -> str:
+    text = _re.sub(r"<Info title=\"Required scopes\">\s*>?\s*(`[^`]+`)\s*</Info>", r"Scope: \1.", text or "")
+    text = _re.sub(r"</?(Info|strong|br)[^>]*>", " ", text)
+    text = _re.sub(r"(^|\s)>\s", r"\1", text)
+    return _re.sub(r"\s+", " ", text).strip()
+
+
+def _curate() -> None:
+    for op in OPS:
+        op["summary"] = _clean(op["summary"])
+        for p in op["params"]:
+            p["desc"] = _clean(_PARAM_DESC.get(p["py"]) or p["desc"] or _UUID_DESC.get(p["py"]) or p["py"].replace("_", " ").capitalize())
+        if op["cls"] != "read":
+            continue
+        op["params"] = [p for p in op["params"] if not _DROP.search(p["wire"])]
+        for p in op["params"]:
+            if p.get("enum"):
+                p["enum"] = [v for v in p["enum"] if not (isinstance(v, str) and _DROP.search(v.split(":")[0]))]
+        if op["name"].removeprefix("calendly_") in _NO_PAGING:
+            for n in ("limit", "offset"):
+                op["params"].append({"py": n, "wire": n, "loc": "query", "req": False, "type": "integer", "item": None,
+                                     "enum": None, "csv": False, "desc": _PARAM_DESC[n], "local": True})
+
+
+_curate()
