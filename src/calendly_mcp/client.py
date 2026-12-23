@@ -126,7 +126,7 @@ class GeneratedClient:
     """Adapter for spec-generated tools (tools_generated/generated.py).
 
     Returns only the response body. Reads are retried on 429/5xx like the hand-written client; writes are
-    never replayed after a 5xx or a network error (the change may already be applied) and are retried only
+    never replayed after a 5xx or a network error (the change may already be applied) and are not retried at all
     on 429. One short-lived HTTP client per call, credential taken from the request context only.
     """
 
@@ -150,7 +150,7 @@ class GeneratedClient:
         if _unused or not path.startswith("/"):
             raise CalendlyHTTPError(400, "Unsupported request shape")
         is_read = method.upper() == "GET"
-        retryable = _RETRYABLE_STATUSES if is_read else frozenset({429})
+        retryable = _RETRYABLE_STATUSES if is_read else frozenset()  # a write is sent once
         start = time.monotonic()
         async with httpx.AsyncClient(
             base_url=settings.calendly_base_url,
@@ -176,6 +176,8 @@ class GeneratedClient:
                     try:
                         return response.json()
                     except ValueError:
+                        if not is_read:
+                            raise CalendlyHTTPError(502, "Calendly answered a change request with an unreadable body.")
                         return {"text": response.text[:2000]}
                 if response.status_code in retryable and attempt < _MAX_ATTEMPTS:
                     delay = _retry_after_seconds(response)

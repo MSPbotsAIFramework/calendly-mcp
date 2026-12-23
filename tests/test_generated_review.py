@@ -181,4 +181,34 @@ async def test_204_delete_is_success_and_empty_read_is_marked(mcp, monkeypatch):
 async def test_default_off_without_header_or_grant():
     assert not {o["name"] for o in OPS} & {t.name for t in await build_mcp().list_tools()}
     assert all(t.meta["requiresExplicitGrant"] for t in await build_mcp(check_grant=lambda n: True).list_tools() if t.name in BY)
-    assert generated.SERVED == ("read",)
+    assert generated.SERVED == ("read", "restricted_read", "write", "high_risk")
+
+
+def test_restricted_reads_have_no_value_matching_filters():
+    for op in OPS:
+        if op["cls"] in ("read", "restricted_read"):
+            names = {p["wire"] for p in op["params"]}
+            assert not names & {"email", "invitee_email", "phone_number"}, op["name"]
+
+
+@pytest.mark.asyncio
+async def test_change_tools_say_what_they_change_and_are_annotated(mcp):
+    tools = {t.name: t for t in await mcp.list_tools()}
+    for op in OPS:
+        t = tools[op["name"]]
+        assert "[not yet tested with a live account]" in t.description
+        if op["cls"] in ("write", "high_risk"):
+            assert t.annotations.readOnlyHint is False
+            assert t.annotations.destructiveHint == (op["method"] in ("DELETE", "PUT", "PATCH") or op["cls"] == "high_risk")
+            assert op["name"] in generated.EFFECTS and generated.EFFECTS[op["name"]] in t.description
+        else:
+            assert t.annotations.readOnlyHint is True
+
+
+def test_withheld_names_and_params():
+    from calendly_mcp.generated_tools import generated_ops as o
+    for pat in ("text_reminder_number", "questions_and_answers"):
+        assert o._DROP.search(pat)
+    ops = {op["name"]: op for op in o.OPS}
+    assert "attendee" not in [p["wire"] for p in ops["calendly_notetaker_list_meeting_recaps"]["params"]]
+    assert "search_term" not in [p["wire"] for p in ops["calendly_activity_log_list_activity_log_entries"]["params"]]

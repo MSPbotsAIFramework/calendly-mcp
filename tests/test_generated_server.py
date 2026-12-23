@@ -54,11 +54,11 @@ async def _call(mcp, name, args):
 
 
 @pytest.mark.asyncio
-async def test_default_registers_no_generated_tool_and_grant_registers_only_reads():
+async def test_default_registers_no_generated_tool_and_grant_registers_all_classes():
     base = {t.name for t in await build_mcp().list_tools()}
     granted = await build_mcp(check_grant=lambda n: True).list_tools()
     gen = [t for t in granted if t.name not in base]
-    assert {t.name for t in gen} == {o["name"] for o in OPS if o["cls"] == "read"} and gen  # SERVED = ("read",)
+    assert {t.name for t in gen} == {o["name"] for o in OPS if o["cls"] in generated.SERVED} and gen
     assert all(t.meta["requiresExplicitGrant"] is True for t in gen)
 
 
@@ -113,7 +113,7 @@ async def test_write_is_not_replayed_after_5xx(monkeypatch, all_served):
 
 
 @pytest.mark.asyncio
-async def test_write_retried_on_429_and_read_retried_on_5xx(monkeypatch, all_served):
+async def test_write_not_retried_on_429_and_read_retried_on_5xx(monkeypatch, all_served):
     seq = {"w": [429, 200], "r": [502, 200]}
 
     def handler(request):
@@ -125,4 +125,4 @@ async def test_write_retried_on_429_and_read_retried_on_5xx(monkeypatch, all_ser
     mcp = build_mcp(check_grant=lambda n: True)
     await _call(mcp, "calendly_scheduling_links_create_scheduling_link", {"body": {"max_event_count": 1}})
     await _call(mcp, "calendly_users_get_current_user", {})
-    assert seq == {"w": [], "r": []}
+    assert seq == {"w": [200], "r": []}

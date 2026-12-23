@@ -2233,8 +2233,8 @@ OPS = [{'name': 'calendly_activity_log_list_activity_log_entries',
 
 # ---------------------------------------------------------------------------------------------------------
 # Curation (hand-written; re-apply after regenerating the table above).
-# Plain reads are registered; restricted_read (guest personal data, notes, recaps, webhook secrets, activity log)
-# and every write or delete stay out of SERVED. No Calendly spec is on file, so the table is the source of truth.
+# All four classes are registered behind the explicit-grant header. restricted_read tools return guest personal data,
+# notes, recaps, transcripts, webhook subscriptions or the activity log. No Calendly spec is on file, so the table is the source of truth.
 # ---------------------------------------------------------------------------------------------------------
 import re as _re
 
@@ -2249,10 +2249,12 @@ DROP_PATTERN = (
     r"|connection" + _SEP + r"string"
     r"|(access|auth|refresh|api|secret|signing|bearer|private)" + _SEP + r"(token|key)|secret|passw"
     r"|(^|[_\s-])(notes?|comments?)($|[_\s-])|internal" + _SEP + r"note"
+    r"|questions?" + _SEP + r"and" + _SEP + r"answers?|text" + _SEP + r"reminder"
     r"|email|phone|mobile|user" + _SEP + r"name|(^|[_\s-])login"
 )
 UNTESTED = True  # no live Calendly account has called any of these yet
 
+_DROP_PARAMS = {"attendee", "search_term"}  # free text that can be matched against emails
 _DROP = _re.compile(DROP_PATTERN, _re.IGNORECASE)
 _NO_PAGING = ("event_types_list_event_type_available_times", "availability_list_user_busy_times", "availability_list_user_holidays")
 _UUID_DESC = {"uuid": "Unique identifier (the last segment of the record's URI)", "org_uuid": "Organization unique identifier",
@@ -2275,9 +2277,9 @@ def _curate() -> None:
         op["summary"] = _clean(op["summary"])
         for p in op["params"]:
             p["desc"] = _clean(_PARAM_DESC.get(p["py"]) or p["desc"] or _UUID_DESC.get(p["py"]) or p["py"].replace("_", " ").capitalize())
-        if op["cls"] != "read":
+        if op["cls"] not in ("read", "restricted_read"):
             continue
-        op["params"] = [p for p in op["params"] if not _DROP.search(p["wire"])]
+        op["params"] = [p for p in op["params"] if not _DROP.search(p["wire"]) and p["wire"] not in _DROP_PARAMS]
         for p in op["params"]:
             if p.get("enum"):
                 p["enum"] = [v for v in p["enum"] if not (isinstance(v, str) and _DROP.search(v.split(":")[0]))]
@@ -2288,3 +2290,71 @@ def _curate() -> None:
 
 
 _curate()
+
+
+NEVER_SERVED = frozenset()  # no Calendly endpoint returns a password, key or token in clear text
+
+_RR = {
+    "activity_log_list_activity_log_entries": "Returns the organization's audit trail: who did what and when (Enterprise only).",
+    "contacts_list_contacts": "Returns contact records (people). Email and phone are withheld and cannot be used as filters.",
+    "contacts_get_contact": "Returns one contact record. Email and phone are withheld.",
+    "contacts_list_notes": "Returns free-text notes written about contacts.",
+    "contacts_get_note": "Returns one free-text note about a contact.",
+    "notetaker_list_meeting_recaps": "Returns AI meeting recaps (summaries of what was said).",
+    "notetaker_get_meeting_recap": "Returns one AI meeting recap (summary of what was said).",
+    "notetaker_get_meeting_recap_transcript": "Returns the full meeting transcript (what each person said).",
+    "organizations_list_organization_memberships": "Returns the people in the organization and their roles. Email is withheld and cannot be used as a filter.",
+    "organizations_get_organization_membership": "Returns one organization member. Email is withheld.",
+    "organizations_list_organization_invitations": "Returns pending and past invitations to the organization. Email is withheld and cannot be used as a filter.",
+    "organizations_get_organization_invitation": "Returns one organization invitation. Email is withheld.",
+    "outgoing_communications_list_outgoing_communications": "Returns SMS and email notifications sent to invitees (recipients and status).",
+    "routing_forms_list_routing_form_submissions": "Returns routing form submissions (who submitted and the routing result). The visitor's answers are withheld.",
+    "routing_forms_get_routing_form_submission": "Returns one routing form submission. The visitor's answers are withheld.",
+    "scheduled_events_list_scheduled_events": "Returns booked meetings, including who was invited. Invitee email cannot be used as a filter.",
+    "scheduled_events_get_scheduled_event": "Returns one booked meeting with its guests and location.",
+    "scheduled_events_list_event_invitees": "Returns the guests of a meeting (names, status). Answers to custom questions and contact details are withheld. Email is withheld and cannot be used as a filter.",
+    "webhooks_get_sample_webhook_data": "Returns an example webhook payload with invitee-style personal fields.",
+    "webhooks_list_webhook_subscriptions": "Returns webhook subscriptions (scope, state). Callback URLs and signing keys are withheld.",
+    "webhooks_get_webhook_subscription": "Returns one webhook subscription. The callback URL and signing key are withheld.",
+}
+_W = {
+    "contacts_create_contact_list": "Creates a new contact list. Undo: delete the list in Calendly.",
+    "contacts_update_contact_list": "Renames or edits a contact list; the previous values are overwritten.",
+    "contacts_add_contacts_to_static_list": "Adds contacts to a static list; contacts already in it are unchanged.",
+    "contacts_remove_contacts_from_static_list": "Removes contacts from a static list (the contacts themselves stay). They can be added back.",
+    "contacts_create_contact": "Creates a contact. Undo: delete it with the delete-contact tool.",
+    "contacts_create_contact_custom_field_definition": "Creates a custom field definition for contacts. It cannot be removed with this server.",
+    "contacts_update_contact": "Overwrites the given fields of a contact; previous values are lost.",
+    "availability_update_event_type_availability": "Replaces the availability schedule of an event type; previous setting is lost.",
+    "availability_update_event_type_meeting_limits": "Overwrites the meeting limits of an event type; previous setting is lost.",
+    "event_types_update_event_type_notification_settings": "Overwrites notification settings of an event type; previous setting is lost.",
+    "event_types_create_event_type": "Creates an event type (a bookable meeting type). It can be deactivated or edited afterwards.",
+    "event_types_update_event_type": "Overwrites the given fields of an event type; previous values are lost.",
+    "scheduled_events_create_invitee_no_show": "Marks an invitee as a no-show. Undo: delete the no-show mark.",
+    "contacts_create_note": "Adds a note to a contact. It cannot be removed with this server.",
+    "event_types_create_one_off_event_type": "Creates a one-off event type that can be booked once.",
+    "scheduling_links_create_scheduling_link": "Creates a scheduling link. The link cannot be revoked with this server.",
+    "shares_create_share": "Creates a share (a customised public booking page). Undo: delete the share.",
+    "shares_update_share": "Overwrites the given fields of a share; previous values are lost.",
+    "availability_create_user_availability_schedule": "Creates an availability schedule for the user.",
+    "availability_update_user_availability_schedule": "Overwrites a user availability schedule; previous rules are lost.",
+    "availability_update_user_holiday": "Turns a user's holiday on or off, which changes when they can be booked.",
+    "availability_update_user_meeting_limits": "Overwrites the user's meeting limits; previous setting is lost.",
+    "notetaker_update_meeting_recap": "Edits a meeting recap; the previous text is overwritten.",
+}
+_H = {
+    "contacts_delete_contact": "Deletes a contact permanently. It cannot be restored.",
+    "data_compliance_delete_scheduled_event_data": "Permanently deletes data of scheduled events (compliance deletion). It cannot be undone.",
+    "data_compliance_delete_invitee_data": "Permanently deletes all data of the listed invitees (compliance deletion). It cannot be undone.",
+    "scheduled_events_delete_invitee_no_show": "Removes a no-show mark from an invitee. The mark can be created again.",
+    "scheduled_events_create_event_invitee": "Books a meeting for an invitee: sends them a confirmation and uses up a slot. Undo: cancel the meeting.",
+    "notetaker_delete_meeting_recap": "Deletes a meeting recap permanently. It cannot be restored.",
+    "organizations_delete_organization_membership": "Removes a user from the organization; they lose access. They can be invited again, but their settings may be lost.",
+    "organizations_revoke_organization_invitation": "Revokes a pending invitation. A new invitation can be sent.",
+    "organizations_create_organization_invitation": "Sends an invitation email to join the organization. It can be revoked until accepted.",
+    "scheduled_events_create_scheduled_event_cancellation": "Cancels a booked meeting and notifies the guests. It cannot be restored; a new booking is needed.",
+    "shares_delete_share": "Deletes a share permanently. It cannot be restored.",
+    "webhooks_create_webhook_subscription": "Creates a webhook: Calendly will send event data (invitee details) to the callback URL until it is deleted.",
+    "webhooks_delete_webhook_subscription": "Deletes a webhook subscription; events stop being delivered. It can be created again.",
+}
+EFFECTS = {"calendly_" + k: v for d in (_RR, _W, _H) for k, v in d.items() if v}
